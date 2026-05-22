@@ -1,50 +1,59 @@
 <?php
+
 require_once 'config/db.php';
 require_once __DIR__ . '/includes/functions.php';
+
 requireLogin();
+
 $pageTitle = 'My Profile — DriveElite';
 
 $userId = (int)$_SESSION['user']['id'];
 
 
-// ── Update profile info ───────────────────────────────────
+
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_profile'])) {
-    $name  = trim($_POST['name']    ?? '');
-    $phone = trim($_POST['phone']   ?? '');
+
+    $name  = trim($_POST['name'] ?? '');
+    $phone = trim($_POST['phone'] ?? '');
     $addr  = trim($_POST['address'] ?? '');
 
     if (!$name) {
         flash('error', 'Name cannot be empty.');
-    } else {
-        $name  = $conn->real_escape_string(htmlspecialchars($name));
-        $phone = $conn->real_escape_string(htmlspecialchars($phone));
-        $addr  = $conn->real_escape_string(htmlspecialchars($addr));
-
-        $stmt = $conn->prepare("UPDATE users SET name=?, phone=?, address=? WHERE id=?");
-        $stmt->bind_param('sssi', $name, $phone, $addr, $userId);
-        if ($stmt->execute()) {
-            $_SESSION['user']['name']    = $name;
-            $_SESSION['user']['phone']   = $phone;
-            $_SESSION['user']['address'] = $addr;
-            flash('success', 'Profile updated successfully.');
-        } else {
-            flash('error', 'Update failed. Please try again.');
-        }
+        header('Location: profile.php?tab=settings');
+        exit;
     }
+
+    $stmt = $conn->prepare("
+        UPDATE users 
+        SET name = ?, phone = ?, address = ?
+        WHERE id = ?
+    ");
+    $stmt->execute([$name, $phone, $addr, $userId]);
+
+    $_SESSION['user']['name']    = $name;
+    $_SESSION['user']['phone']   = $phone;
+    $_SESSION['user']['address'] = $addr;
+
+    flash('success', 'Profile updated successfully.');
     header('Location: profile.php?tab=settings');
     exit;
 }
 
-// ── Change password ───────────────────────────────────────
+
+
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['change_password'])) {
+
     $curr = $_POST['current_password'] ?? '';
-    $new  = $_POST['new_password']     ?? '';
+    $new  = $_POST['new_password'] ?? '';
     $conf = $_POST['confirm_password'] ?? '';
 
-    // Fetch fresh hash
-    $row = $conn->query("SELECT password FROM users WHERE id=$userId")->fetch_assoc();
+    $stmt = $conn->prepare("SELECT password FROM users WHERE id = ?");
+    $stmt->execute([$userId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if (!password_verify($curr, $row['password'])) {
+    if (!$row || !password_verify($curr, $row['password'])) {
         flash('error', 'Current password is incorrect.');
     } elseif (strlen($new) < 6) {
         flash('error', 'New password must be at least 6 characters.');
@@ -52,71 +61,107 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['change_password'])) {
         flash('error', 'New passwords do not match.');
     } else {
         $hash = password_hash($new, PASSWORD_DEFAULT);
-        $esc  = $conn->real_escape_string($hash);
-        $conn->query("UPDATE users SET password='$esc' WHERE id=$userId");
+
+        $stmt = $conn->prepare("UPDATE users SET password = ? WHERE id = ?");
+        $stmt->execute([$hash, $userId]);
+
         flash('success', 'Password changed successfully.');
     }
+
     header('Location: profile.php?tab=security');
     exit;
 }
 
-// ── Cancel a reservation ──────────────────────────────────
+
+
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['cancel'])) {
+
     $resId = (int)$_GET['cancel'];
-    // Only allow cancelling own pending/confirmed future reservations
-    $res = $conn->query("
-        SELECT * FROM reservations
-        WHERE id=$resId AND user_id=$userId
+
+    $stmt = $conn->prepare("
+        SELECT id FROM reservations
+        WHERE id = ?
+          AND user_id = ?
           AND status IN ('pending','confirmed')
           AND start_date > CURDATE()
     ");
-    if ($res->num_rows > 0) {
-        $conn->query("UPDATE reservations SET status='cancelled' WHERE id=$resId");
-        flash('success', 'Reservation #' . $resId . ' has been cancelled.');
+    $stmt->execute([$resId, $userId]);
+    $res = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if ($res) {
+        $stmt = $conn->prepare("UPDATE reservations SET status = 'cancelled' WHERE id = ?");
+        $stmt->execute([$resId]);
+
+        flash('success', "Reservation #$resId has been cancelled.");
     } else {
         flash('error', 'Cannot cancel this reservation.');
     }
+
     header('Location: profile.php?tab=reservations');
     exit;
 }
 
 
-$user = $conn->query("SELECT * FROM users WHERE id=$userId")->fetch_assoc();
 
-$reservations = $conn->query("
+
+$stmt = $conn->prepare("SELECT * FROM users WHERE id = ?");
+$stmt->execute([$userId]);
+$user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+
+
+
+$stmt = $conn->prepare("
     SELECT r.*, c.name AS car_name, c.brand, c.image, c.price_per_day
-    FROM   reservations r
-    JOIN   cars c ON c.id = r.car_id
-    WHERE  r.user_id = $userId
-    ORDER  BY r.created_at DESC
+    FROM reservations r
+    JOIN cars c ON c.id = r.car_id
+    WHERE r.user_id = ?
+    ORDER BY r.created_at DESC
 ");
-$resRows = $reservations->fetch_all(MYSQLI_ASSOC);
+$stmt->execute([$userId]);
+$resRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-$totalSpent = (float)($conn->query("
+
+
+
+$stmt = $conn->prepare("
     SELECT COALESCE(SUM(total_price),0) AS s
     FROM reservations
-    WHERE user_id=$userId AND status NOT IN ('cancelled')
-")->fetch_assoc()['s'] ?? 0);
+    WHERE user_id = ? AND status != 'cancelled'
+");
+$stmt->execute([$userId]);
+$totalSpent = (float)$stmt->fetchColumn();
 
-$totalTrips = (int)($conn->query("
-    SELECT COUNT(*) AS c FROM reservations
-    WHERE user_id=$userId AND status='completed'
-")->fetch_assoc()['c']);
+$stmt = $conn->prepare("
+    SELECT COUNT(*) 
+    FROM reservations
+    WHERE user_id = ? AND status = 'completed'
+");
+$stmt->execute([$userId]);
+$totalTrips = (int)$stmt->fetchColumn();
 
-$pendingCount = (int)($conn->query("
-    SELECT COUNT(*) AS c FROM reservations
-    WHERE user_id=$userId AND status='pending'
-")->fetch_assoc()['c']);
+$stmt = $conn->prepare("
+    SELECT COUNT(*) 
+    FROM reservations
+    WHERE user_id = ? AND status = 'pending'
+");
+$stmt->execute([$userId]);
+$pendingCount = (int)$stmt->fetchColumn();
+
+
+
 
 $activeTab = in_array($_GET['tab'] ?? '', ['reservations','settings','security'])
-           ? $_GET['tab']
-           : 'reservations';
+    ? $_GET['tab']
+    : 'reservations';
+
 ?>
 <?php include 'includes/header.php'; ?>
 
 <div class="profile-layout">
 
-    <!-- ════════════ SIDEBAR ════════════ -->
+   
     <aside class="profile-sidebar">
         <!-- Avatar -->
         <div class="profile-avatar" style="font-size:2rem;background:var(--accent-dim);border:2px solid var(--border-accent)">
@@ -175,7 +220,7 @@ $activeTab = in_array($_GET['tab'] ?? '', ['reservations','settings','security']
         </a>
     </aside>
 
-    <!-- ════════════ MAIN AREA ════════════ -->
+  
     <div class="profile-main">
 
         <!-- ── RESERVATIONS TAB ────────────────────────── -->
@@ -191,7 +236,7 @@ $activeTab = in_array($_GET['tab'] ?? '', ['reservations','settings','security']
             </div>
 
             <?php else:
-                // Group by status for summary bar
+                
                 $statusCounts = array_count_values(array_column($resRows, 'status'));
             ?>
 
@@ -452,7 +497,7 @@ $activeTab = in_array($_GET['tab'] ?? '', ['reservations','settings','security']
 $activeTabJson = json_encode($activeTab);
 $extraJs = <<<JS
 <script>
-// ── Tab switching ──────────────────────────────────────────
+
 const ACTIVE_TAB = $activeTabJson;
 
 function switchTab(tab) {
@@ -462,7 +507,7 @@ function switchTab(tab) {
     document.querySelectorAll('.profile-section').forEach(s => {
         s.classList.toggle('active', s.dataset.tab === tab);
     });
-    // Update URL without reload
+    
     const url = new URL(window.location);
     url.searchParams.set('tab', tab);
     history.replaceState({}, '', url);
@@ -472,10 +517,10 @@ document.querySelectorAll('.profile-nav-link[data-tab]').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
-// Activate initial tab from PHP
+
 switchTab(ACTIVE_TAB);
 
-// ── Password utilities ────────────────────────────────────
+
 function togglePw(id, btn) {
     const input = document.getElementById(id);
     const isText = input.type === 'text';
@@ -509,7 +554,7 @@ function checkStrength(val) {
     label.style.color     = lvl.color;
 }
 
-// Live match check
+
 const newPw  = document.getElementById('pw_new');
 const confPw = document.getElementById('pw_conf');
 const matchL = document.getElementById('matchLabel');
@@ -527,7 +572,7 @@ if (confPw) {
     });
 }
 
-// Prevent submit if passwords don't match
+
 document.getElementById('pwForm')?.addEventListener('submit', function(e) {
     if (confPw.value && newPw.value !== confPw.value) {
         e.preventDefault();

@@ -26,70 +26,79 @@ if (isset($_POST['confirm_booking'])) {
     }
 
     $draft  = $_SESSION['booking_draft'];
+
     $userId = (int)$_SESSION['user']['id'];
     $carId  = (int)$draft['car_id'];
     $start  = $draft['start_date'];
     $end    = $draft['end_date'];
-    $notes  = $draft['notes'];
+    $notes  = $draft['notes'] ?? '';
     $total  = (float)$draft['total'];
-
-    // Escape dates
-    $safeStart = $conn->real_escape_string($start);
-    $safeEnd   = $conn->real_escape_string($end);
-
-   
-    $conn->begin_transaction();
 
     try {
 
-        // Lock and check overlap
-        $check = $conn->query("
-            SELECT id FROM reservations
-            WHERE car_id = $carId
-            AND status IN ('pending','confirmed')
-            AND (start_date <= '$safeEnd' AND end_date >= '$safeStart')
+        $conn->beginTransaction();
+
+        
+        $check = $conn->prepare("
+            SELECT id 
+            FROM reservations
+            WHERE car_id = ?
+              AND status IN ('pending','confirmed')
+              AND NOT (end_date < ? OR start_date > ?)
             FOR UPDATE
         ");
 
-        if ($check->num_rows > 0) {
-            $conn->rollback();
+        $check->execute([$carId, $start, $end]);
+
+        if ($check->rowCount() > 0) {
+            $conn->rollBack();
             unset($_SESSION['booking_draft']);
+
             flash('error', 'This car is already booked for these dates.');
             header("Location: car.php?id=$carId");
             exit;
         }
 
-        
+       
         $stmt = $conn->prepare("
-            INSERT INTO reservations 
+            INSERT INTO reservations
             (user_id, car_id, start_date, end_date, total_price, notes, status)
             VALUES (?, ?, ?, ?, ?, ?, 'pending')
         ");
-        $stmt->bind_param('iissds', $userId, $carId, $start, $end, $total, $notes);
-        $stmt->execute();
 
-        $reservationId = $conn->insert_id;
+        $stmt->execute([
+            $userId,
+            $carId,
+            $start,
+            $end,
+            $total,
+            $notes
+        ]);
 
-        // Commit transaction
+        $reservationId = $conn->lastInsertId();
+
         $conn->commit();
 
         unset($_SESSION['booking_draft']);
 
-        flash('success',
+        flash(
+            'success',
             "Booking confirmed! Reservation #$reservationId · "
             . $draft['days'] . ' day' . ($draft['days'] > 1 ? 's' : '')
             . ' · Total: ' . formatPrice($total)
         );
 
         header('Location: profile.php?tab=reservations');
+        exit;
 
     } catch (Exception $e) {
-        $conn->rollback();
+
+        $conn->rollBack();
+
         flash('error', 'Reservation failed. Please try again.');
         header("Location: car.php?id=$carId");
+        exit;
     }
-
-    exit;
 }
 
 header('Location: cars.php');

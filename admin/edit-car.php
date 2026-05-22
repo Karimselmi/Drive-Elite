@@ -1,60 +1,118 @@
 <?php
 require_once '../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+
 requireAdmin();
+
 $pageTitle = 'Edit Car — Admin';
 
 $id = (int)($_GET['id'] ?? 0);
-if (!$id) { header('Location: cars.php'); exit; }
 
-$car = $conn->query("SELECT * FROM cars WHERE id=$id")->fetch_assoc();
-if (!$car) { flash('error','Car not found.'); header('Location: cars.php'); exit; }
+if (!$id) {
+    header('Location: cars.php');
+    exit;
+}
+
+
+$stmt = $conn->prepare("SELECT * FROM cars WHERE id = ?");
+$stmt->execute([$id]);
+$car = $stmt->fetch();
+
+if (!$car) {
+    flash('error', 'Car not found.');
+    header('Location: cars.php');
+    exit;
+}
 
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $name         = sanitize($conn, $_POST['name']);
-    $brand        = sanitize($conn, $_POST['brand']);
-    $model        = sanitize($conn, $_POST['model']);
+
+    $name         = trim($_POST['name']);
+    $brand        = trim($_POST['brand']);
+    $model        = trim($_POST['model']);
     $year         = (int)$_POST['year'];
     $price        = (float)$_POST['price_per_day'];
-    $category     = sanitize($conn, $_POST['category']);
-    $fuel         = sanitize($conn, $_POST['fuel_type']);
-    $transmission = sanitize($conn, $_POST['transmission']);
-    $seats        = (int)$_POST['seats'];
-    $status       = sanitize($conn, $_POST['status']);
-    $description  = sanitize($conn, $_POST['description']);
+    $category     = trim($_POST['category']);
+    $fuel         = trim($_POST['fuel_type']);
+    $transmission = trim($_POST['transmission']);
+    $seats        = ((int)$_POST['seats']);
+    $status       = trim($_POST['status']);
+    $description  = trim($_POST['description']);
 
-    if (!$name || !$brand || $price <= 0) $errors[] = 'Name, brand and price are required.';
+    if (!$name || !$brand || $price <= 0) {
+        $errors[] = 'Name, brand and price are required.';
+    }
 
+    
     $imageName = $car['image'];
+
     if (isset($_FILES['image']) && $_FILES['image']['error'] === 0) {
+
         $allowed = ['image/jpeg','image/png','image/webp','image/gif'];
-        if (in_array($_FILES['image']['type'], $allowed) && $_FILES['image']['size'] <= 5*1024*1024) {
+
+        if (in_array($_FILES['image']['type'], $allowed) &&
+            $_FILES['image']['size'] <= 5 * 1024 * 1024) {
+
             $ext = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
-            $imageName = strtolower(str_replace(' ','-',$name)).'-'.time().'.'.$ext;
-            move_uploaded_file($_FILES['image']['tmp_name'], '../assets/images/'.$imageName);
+
+            $imageName = strtolower(str_replace(' ', '-', $name))
+                . '-' . time() . '.' . $ext;
+
+            move_uploaded_file(
+                $_FILES['image']['tmp_name'],
+                '../assets/images/' . $imageName
+            );
         }
     }
 
     if (empty($errors)) {
-        $stmt = $conn->prepare("
-            UPDATE cars SET name=?,brand=?,model=?,year=?,price_per_day=?,image=?,
-            category=?,fuel_type=?,transmission=?,seats=?,status=?,description=?
-            WHERE id=?
-        ");
-        $stmt->bind_param('sssidssssiisi',
-            $name,$brand,$model,$year,$price,$imageName,
-            $category,$fuel,$transmission,$seats,$status,$description,$id
-        );
-        if ($stmt->execute()) {
-            flash('success',"Car '$name' updated.");
-            header('Location: cars.php'); exit;
-        } else {
-            $errors[] = 'Update failed.';
+
+        try {
+
+            $stmt = $conn->prepare("
+                UPDATE cars SET
+                    name = ?,
+                    brand = ?,
+                    model = ?,
+                    year = ?,
+                    price_per_day = ?,
+                    image = ?,
+                    category = ?,
+                    fuel_type = ?,
+                    transmission = ?,
+                    seats = ?,
+                    status = ?,
+                    description = ?
+                WHERE id = ?
+            ");
+
+            $stmt->execute([
+                $name,
+                $brand,
+                $model,
+                $year,
+                $price,
+                $imageName,
+                $category,
+                $fuel,
+                $transmission,
+                $seats,
+                $status,
+                $description,
+                $id
+            ]);
+
+            flash('success', "Car '$name' updated.");
+            header('Location: cars.php');
+            exit;
+
+        } catch (PDOException $e) {
+            $errors[] = 'Update failed: ' . $e->getMessage();
         }
     }
-    // Re-fill car array with posted values
+
+    
     $car = array_merge($car, $_POST);
 }
 ?>

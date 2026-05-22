@@ -7,35 +7,49 @@ $pageTitle = 'Add New Car — Admin';
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $name         = sanitize($conn, $_POST['name']);
-    $brand        = sanitize($conn, $_POST['brand']);
-    $model        = sanitize($conn, $_POST['model']);
+
+    $name         = trim($_POST['name']);
+    $brand        = trim($_POST['brand']);
+    $model        = trim($_POST['model']);
     $year         = (int)$_POST['year'];
     $price        = (float)$_POST['price_per_day'];
-    $category     = sanitize($conn, $_POST['category']);
-    $fuel         = sanitize($conn, $_POST['fuel_type']);
-    $transmission = sanitize($conn, $_POST['transmission']);
+    $category     = trim($_POST['category']);
+    $fuel         = trim($_POST['fuel_type']);
+    $transmission = trim($_POST['transmission']);
     $seats        = (int)$_POST['seats'];
-    $status       = sanitize($conn, $_POST['status']);
-    $description  = sanitize($conn, $_POST['description']);
+    $status       = trim($_POST['status']);
+    $description  = trim($_POST['description']);
 
     if (!$name)  $errors[] = 'Car name is required.';
     if (!$brand) $errors[] = 'Brand is required.';
     if ($price <= 0) $errors[] = 'Valid price is required.';
 
-    // Handle image upload
+    
     $imageName = 'car-placeholder.svg';
+
     if (isset($_FILES['image']) && $_FILES['image']['error'] === 0) {
+
         $allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
         if (!in_array($_FILES['image']['type'], $allowed)) {
+
             $errors[] = 'Image must be JPG, PNG, WEBP, or GIF.';
+
         } elseif ($_FILES['image']['size'] > 5 * 1024 * 1024) {
+
             $errors[] = 'Image must be under 5MB.';
+
         } else {
+
             $ext = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
-            $imageName = strtolower(str_replace(' ', '-', $name)) . '-' . time() . '.' . $ext;
+
+            $imageName = strtolower(str_replace(' ', '-', $name))
+                . '-' . time() . '.' . $ext;
+
             $dest = '../assets/images/' . $imageName;
+
             if (!move_uploaded_file($_FILES['image']['tmp_name'], $dest)) {
+
                 $errors[] = 'Failed to upload image.';
                 $imageName = 'car-placeholder.svg';
             }
@@ -43,20 +57,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (empty($errors)) {
-        $stmt = $conn->prepare("
-            INSERT INTO cars (name, brand, model, year, price_per_day, image, category, fuel_type, transmission, seats, status, description)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
-        $stmt->bind_param('sssidssssiis',
-            $name, $brand, $model, $year, $price, $imageName,
-            $category, $fuel, $transmission, $seats, $status, $description
-        );
-        if ($stmt->execute()) {
+
+        try {
+
+            $stmt = $conn->prepare("
+                INSERT INTO cars (
+                    name,
+                    brand,
+                    model,
+                    year,
+                    price_per_day,
+                    image,
+                    category,
+                    fuel_type,
+                    transmission,
+                    seats,
+                    status,
+                    description
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+
+            $stmt->execute([
+                $name,
+                $brand,
+                $model,
+                $year,
+                $price,
+                $imageName,
+                $category,
+                $fuel,
+                $transmission,
+                $seats,
+                $status,
+                $description
+            ]);
+
             flash('success', "Car '$name' added successfully!");
+
             header('Location: cars.php');
             exit;
-        } else {
-            $errors[] = 'Database error. Please try again.';
+
+        } catch (PDOException $e) {
+
+            $errors[] = 'Database error: ' . $e->getMessage();
         }
     }
 }

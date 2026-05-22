@@ -5,14 +5,26 @@ define('DB_USER', 'root');
 define('DB_PASS', '');
 define('DB_NAME', 'car_rental');
 
-$conn = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
-$conn->set_charset('utf8mb4');
+try {
+    $conn = new PDO(
+        "mysql:host=" . DB_HOST . ";dbname=" . DB_NAME . ";charset=utf8mb4",
+        DB_USER,
+        DB_PASS
+    );
 
-if ($conn->connect_error) {
-    die(json_encode(['error' => 'Database connection failed: ' . $conn->connect_error]));
+    
+    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+
+    
+    $conn->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+
+} catch (PDOException $e) {
+    die(json_encode([
+        'error' => 'Database connection failed: ' . $e->getMessage()
+    ]));
 }
 
-// Start session if not started
+
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }

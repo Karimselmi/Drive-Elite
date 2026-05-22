@@ -5,24 +5,52 @@ require_once __DIR__ . '/../includes/functions.php';
 requireAdmin();
 $pageTitle = 'Manage Cars — Admin';
 
-// Handle delete
+
 if (isset($_GET['delete'])) {
+
     $id = (int)$_GET['delete'];
-    $conn->query("DELETE FROM cars WHERE id=$id");
+
+    $stmt = $conn->prepare("DELETE FROM cars WHERE id = ?");
+    $stmt->execute([$id]);
+
     flash('success', 'Car deleted successfully.');
-    header('Location: cars.php'); exit;
+
+    header('Location: cars.php');
+    exit;
 }
 
-// Handle status toggle
+
 if (isset($_GET['toggle'])) {
+
     $id = (int)$_GET['toggle'];
-    $car = $conn->query("SELECT status FROM cars WHERE id=$id")->fetch_assoc();
-    $newStatus = $car['status'] === 'available' ? 'maintenance' : 'available';
-    $conn->query("UPDATE cars SET status='$newStatus' WHERE id=$id");
-    header('Location: cars.php'); exit;
+
+    $stmt = $conn->prepare("SELECT status FROM cars WHERE id = ?");
+    $stmt->execute([$id]);
+
+    $car = $stmt->fetch();
+
+    if ($car) {
+
+        $newStatus = $car['status'] === 'available'
+            ? 'maintenance'
+            : 'available';
+
+        $update = $conn->prepare("
+            UPDATE cars
+            SET status = ?
+            WHERE id = ?
+        ");
+
+        $update->execute([$newStatus, $id]);
+    }
+
+    header('Location: cars.php');
+    exit;
 }
 
-$cars = $conn->query("SELECT * FROM cars ORDER BY id DESC");
+
+$stmt = $conn->query("SELECT * FROM cars ORDER BY id DESC");
+$cars = $stmt->fetchAll();
 ?>
 <?php include '../includes/header.php'; ?>
 <link rel="stylesheet" href="/car-rental/assets/css/style.css">
@@ -58,7 +86,7 @@ $cars = $conn->query("SELECT * FROM cars ORDER BY id DESC");
                     </tr>
                 </thead>
                 <tbody>
-                    <?php while ($car = $cars->fetch_assoc()): ?>
+                    <?php foreach ($cars as $car): ?>
                     <tr>
                         <td style="color:var(--text-muted)"><?= $car['id'] ?></td>
                         <td>
@@ -81,7 +109,7 @@ $cars = $conn->query("SELECT * FROM cars ORDER BY id DESC");
                             </div>
                         </td>
                     </tr>
-                    <?php endwhile; ?>
+                    <?php endforeach; ?>
                 </tbody>
             </table>
         </div>

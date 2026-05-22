@@ -3,46 +3,76 @@ require_once 'config/db.php';
 require_once __DIR__ . '/includes/functions.php';
 
 $id = (int)($_GET['id'] ?? 0);
-if (!$id) { header('Location: cars.php'); exit; }
+if (!$id) {
+    header('Location: cars.php');
+    exit;
+}
 
-$res = $conn->query("SELECT * FROM cars WHERE id = $id");
-if (!$res || $res->num_rows === 0) { header('Location: cars.php'); exit; }
 
-$car = $res->fetch_assoc();
+$stmt = $conn->prepare("SELECT * FROM cars WHERE id = ?");
+$stmt->execute([$id]);
+$car = $stmt->fetch();
+
+if (!$car) {
+    header('Location: cars.php');
+    exit;
+}
+
 $pageTitle = $car['name'] . ' — DriveElite';
 
-// Reviews
-$reviews = $conn->query("
-    SELECT r.*, u.name as user_name 
-    FROM reviews r 
-    JOIN users u ON u.id = r.user_id 
-    WHERE r.car_id = $id 
+
+$stmt = $conn->prepare("
+    SELECT r.*, u.name AS user_name
+    FROM reviews r
+    JOIN users u ON u.id = r.user_id
+    WHERE r.car_id = ?
     ORDER BY r.created_at DESC
 ");
-$avgRating = $conn->query("SELECT AVG(rating) as avg FROM reviews WHERE car_id=$id")->fetch_assoc()['avg'];
+$stmt->execute([$id]);
+$reviews = $stmt->fetchAll();
 
-// Handle review submission
+$stmt = $conn->prepare("SELECT AVG(rating) AS avg FROM reviews WHERE car_id = ?");
+$stmt->execute([$id]);
+$avgRating = $stmt->fetch()['avg'];
+
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['rating'])) {
+
     requireLogin();
+
     $userId  = $_SESSION['user']['id'];
     $rating  = (int)$_POST['rating'];
-    $comment = sanitize($conn, $_POST['comment']);
+    $comment = trim($_POST['comment'] ?? '');
+
     if ($rating >= 1 && $rating <= 5) {
-        $conn->query("INSERT INTO reviews (user_id, car_id, rating, comment) VALUES ($userId, $id, $rating, '$comment')");
+        $stmt = $conn->prepare("
+            INSERT INTO reviews (user_id, car_id, rating, comment)
+            VALUES (?, ?, ?, ?)
+        ");
+        $stmt->execute([$userId, $id, $rating, $comment]);
+
         flash('success', 'Review submitted! Thank you.');
     }
+
     header("Location: car.php?id=$id");
     exit;
 }
 
-// Check availability conflict with existing reservations
+
 $today = date('Y-m-d');
-$activeRes = $conn->query("
-    SELECT * FROM reservations 
-    WHERE car_id = $id AND status IN ('pending','confirmed') 
-    AND end_date >= '$today'
+
+$stmt = $conn->prepare("
+    SELECT *
+    FROM reservations
+    WHERE car_id = ?
+      AND status IN ('pending','confirmed')
+      AND end_date >= ?
     ORDER BY start_date
 ");
+$stmt->execute([$id, $today]);
+$activeRes = $stmt->fetchAll();
+
+include 'includes/header.php';
 ?>
 <?php include 'includes/header.php'; ?>
 
@@ -97,7 +127,9 @@ $activeRes = $conn->query("
                     <?php for ($i=1;$i<=5;$i++) echo $i <= round($avgRating) ? '★' : '☆'; ?>
                 </span>
                 <span style="font-weight:700"><?= number_format($avgRating, 1) ?></span>
-                <span style="color:var(--text-secondary);font-size:0.875rem">(<?= $reviews->num_rows ?> reviews)</span>
+                <span style="color:var(--text-secondary);font-size:0.875rem">
+    (<?= count($reviews) ?> reviews)
+</span>
             </div>
             <?php endif; ?>
         </div>
@@ -121,11 +153,11 @@ $activeRes = $conn->query("
 
                 <div class="form-group">
                     <label class="form-label">Pick-up Date</label>
-                    <input type="date" id="start_date" name="start_date" class="form-control" required>
+                    <input type="date" id="start_date" name="start_date" class="form-control" min="<?= date('Y-m-d') ?>" required>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Return Date</label>
-                    <input type="date" id="end_date" name="end_date" class="form-control" required>
+                    <input type="date" id="end_date" name="end_date" class="form-control" min="<?= date('Y-m-d', strtotime('+1 day')) ?>" required>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Notes (optional)</label>
@@ -163,46 +195,64 @@ $activeRes = $conn->query("
             </a>
             <?php endif; ?>
         </div>
+            </br>
+             <!-- Upcoming reserved dates -->
+       <?php if (!empty($activeRes)): ?>
+<div style="background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;margin-top:16px">
+    <h4 style="font-size:0.85rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-secondary);margin-bottom:12px">
+        <i class="fa fa-calendar" style="color:var(--accent)"></i> Unavailable Dates
+    </h4>
 
-        <!-- Upcoming reserved dates -->
-        <?php if ($activeRes->num_rows > 0): ?>
-        <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;margin-top:16px">
-            <h4 style="font-size:0.85rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-secondary);margin-bottom:12px">
-                <i class="fa fa-calendar" style="color:var(--accent)"></i> Unavailable Dates
-            </h4>
-            <?php while ($r = $activeRes->fetch_assoc()): ?>
-            <div style="display:flex;justify-content:space-between;font-size:0.85rem;padding:6px 0;border-bottom:1px solid var(--border)">
-                <span><?= $r['start_date'] ?></span>
-                <span style="color:var(--text-secondary)">→</span>
-                <span><?= $r['end_date'] ?></span>
-            </div>
-            <?php endwhile; ?>
+    <?php foreach ($activeRes as $r): ?>
+        <div style="display:flex;justify-content:space-between;font-size:0.85rem;padding:6px 0;border-bottom:1px solid var(--border)">
+            <span><?= htmlspecialchars($r['start_date']) ?></span>
+            <span style="color:var(--text-secondary)">→</span>
+            <span><?= htmlspecialchars($r['end_date']) ?></span>
         </div>
-        <?php endif; ?>
+    <?php endforeach; ?>
+
+</div>
+<?php endif; ?>
+       
     </div>
 </div>
+
 
 <!-- ======= REVIEWS ======= -->
 <div class="reviews-section">
     <h3>Client Reviews</h3>
-    <?php if ($reviews->num_rows > 0): ?>
-    <div class="reviews-grid">
-        <?php while ($rev = $reviews->fetch_assoc()): ?>
-        <div class="review-card">
-            <div class="review-stars">
-                <?php for ($i=1;$i<=5;$i++) echo $i <= $rev['rating'] ? '★' : '☆'; ?>
-            </div>
-            <p class="review-text"><?= htmlspecialchars($rev['comment']) ?></p>
-            <div class="review-author">
-                <strong><?= htmlspecialchars($rev['user_name']) ?></strong>
-                <span style="color:var(--text-muted);font-size:0.78rem;margin-left:8px"><?= date('M d, Y', strtotime($rev['created_at'])) ?></span>
-            </div>
+
+    <?php if (!empty($reviews)): ?>
+        <div class="reviews-grid">
+
+            <?php foreach ($reviews as $rev): ?>
+                <div class="review-card">
+
+                    <div class="review-stars">
+                        <?php for ($i = 1; $i <= 5; $i++): ?>
+                            <?= $i <= $rev['rating'] ? '★' : '☆' ?>
+                        <?php endfor; ?>
+                    </div>
+
+                    <p class="review-text">
+                        <?= htmlspecialchars($rev['comment']) ?>
+                    </p>
+
+                    <div class="review-author">
+                        <strong><?= htmlspecialchars($rev['user_name']) ?></strong>
+                        <span style="color:var(--text-muted);font-size:0.78rem;margin-left:8px">
+                            <?= date('M d, Y', strtotime($rev['created_at'])) ?>
+                        </span>
+                    </div>
+
+                </div>
+            <?php endforeach; ?>
+
         </div>
-        <?php endwhile; ?>
-    </div>
     <?php else: ?>
-    <p style="color:var(--text-secondary)">No reviews yet. Be the first!</p>
+        <p style="color:var(--text-secondary)">No reviews yet. Be the first!</p>
     <?php endif; ?>
+
 
     <!-- Leave review form -->
     <?php if (isLoggedIn()): ?>

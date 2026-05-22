@@ -4,22 +4,23 @@ require_once 'includes/functions.php';
 
 $pageTitle = 'Contact — DriveElite';
 
-$success = false;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // In production: send email via mail() or SMTP
-    $name    = sanitize($conn, $_POST['name']);
-    $email   = sanitize($conn, $_POST['email']);
-    $subject = sanitize($conn, $_POST['subject']);
-    $message = sanitize($conn, $_POST['message']);
 
-    // Simulate sending
+    $name    = trim($_POST['name'] ?? '');
+    $email   = trim($_POST['email'] ?? '');
+    $subject = trim($_POST['subject'] ?? '');
+    $message = trim($_POST['message'] ?? '');
+
     if ($name && $email && $message) {
-        $success = true;
-        flash('success', 'Message sent! We\'ll get back to you within 24 hours.');
+
+
+        flash('success', "Message sent! We'll get back to you within 24 hours.");
         header('Location: contact.php');
         exit;
     }
 }
+
+include 'includes/header.php';
 ?>
 <?php include 'includes/header.php'; ?>
 

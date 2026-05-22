@@ -1,39 +1,81 @@
 <?php
 require_once '../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+
 requireAdmin();
+
 $pageTitle = 'Users — Admin';
 
-// Handle delete
+
 if (isset($_GET['delete'])) {
+
     $uid = (int)$_GET['delete'];
+
     if ($uid !== (int)$_SESSION['user']['id']) {
-        $conn->query("DELETE FROM users WHERE id=$uid AND role='user'");
-        flash('success','User deleted.');
+
+        $stmt = $conn->prepare("
+            DELETE FROM users
+            WHERE id = ? AND role = 'user'
+        ");
+
+        $stmt->execute([$uid]);
+
+        flash('success', 'User deleted.');
+
     } else {
-        flash('error',"You can't delete your own account.");
+        flash('error', "You can't delete your own account.");
     }
-    header('Location: users.php'); exit;
+
+    header('Location: users.php');
+    exit;
 }
 
-// Handle role toggle
+
 if (isset($_GET['toggle_role'])) {
+
     $uid = (int)$_GET['toggle_role'];
-    $u   = $conn->query("SELECT role FROM users WHERE id=$uid")->fetch_assoc();
-    $newRole = $u['role'] === 'admin' ? 'user' : 'admin';
-    $conn->query("UPDATE users SET role='$newRole' WHERE id=$uid");
-    header('Location: users.php'); exit;
+
+    $stmt = $conn->prepare("
+        SELECT role
+        FROM users
+        WHERE id = ?
+    ");
+
+    $stmt->execute([$uid]);
+    $u = $stmt->fetch();
+
+    if ($u) {
+
+        $newRole = $u['role'] === 'admin' ? 'user' : 'admin';
+
+        $update = $conn->prepare("
+            UPDATE users
+            SET role = ?
+            WHERE id = ?
+        ");
+
+        $update->execute([$newRole, $uid]);
+    }
+
+    header('Location: users.php');
+    exit;
 }
 
-$users = $conn->query("
-    SELECT u.*,
-           COUNT(r.id) as total_reservations,
-           COALESCE(SUM(r.total_price),0) as total_spent
+
+$stmt = $conn->query("
+    SELECT
+        u.*,
+        COUNT(r.id) AS total_reservations,
+        COALESCE(SUM(r.total_price),0) AS total_spent
     FROM users u
-    LEFT JOIN reservations r ON r.user_id = u.id AND r.status != 'cancelled'
+    LEFT JOIN reservations r
+        ON r.user_id = u.id
+        AND r.status != 'cancelled'
     GROUP BY u.id
     ORDER BY u.created_at DESC
 ");
+
+$users = $stmt->fetchAll();
 ?>
 <?php include '../includes/header.php'; ?>
 <link rel="stylesheet" href="/car-rental/assets/css/style.css">
@@ -74,7 +116,7 @@ $users = $conn->query("
                     </tr>
                 </thead>
                 <tbody>
-                    <?php while ($u = $users->fetch_assoc()): ?>
+                    <?php foreach ($users as $u): ?>
                     <tr>
                         <td style="color:var(--text-muted)"><?= $u['id'] ?></td>
                         <td>
@@ -111,7 +153,7 @@ $users = $conn->query("
                             </div>
                         </td>
                     </tr>
-                    <?php endwhile; ?>
+                    <?php endforeach; ?>
                 </tbody>
             </table>
         </div>

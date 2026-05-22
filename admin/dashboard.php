@@ -2,20 +2,40 @@
 require_once '../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
 
-requireAdmin(); 
+requireAdmin();
+
 $pageTitle = 'Admin Dashboard — DriveElite';
 
-// Stats
+
 $stats = [
-    'cars'    => $conn->query("SELECT COUNT(*) as c FROM cars")->fetch_assoc()['c'],
-    'users'   => $conn->query("SELECT COUNT(*) as c FROM users WHERE role='user'")->fetch_assoc()['c'],
-    'res'     => $conn->query("SELECT COUNT(*) as c FROM reservations")->fetch_assoc()['c'],
-    'revenue' => $conn->query("SELECT COALESCE(SUM(total_price),0) as s FROM reservations WHERE status!='cancelled'")->fetch_assoc()['s'],
+
+    'cars' => $conn
+        ->query("SELECT COUNT(*) as c FROM cars")
+        ->fetch()['c'],
+
+    'users' => $conn
+        ->query("SELECT COUNT(*) as c FROM users WHERE role='user'")
+        ->fetch()['c'],
+
+    'res' => $conn
+        ->query("SELECT COUNT(*) as c FROM reservations")
+        ->fetch()['c'],
+
+    'revenue' => $conn
+        ->query("
+            SELECT COALESCE(SUM(total_price),0) as s
+            FROM reservations
+            WHERE status != 'cancelled'
+        ")
+        ->fetch()['s'],
 ];
 
-// Recent reservations
-$recentRes = $conn->query("
-    SELECT r.*, u.name as user_name, c.name as car_name
+
+$stmt = $conn->query("
+    SELECT
+        r.*,
+        u.name as user_name,
+        c.name as car_name
     FROM reservations r
     JOIN users u ON u.id = r.user_id
     JOIN cars c ON c.id = r.car_id
@@ -23,23 +43,59 @@ $recentRes = $conn->query("
     LIMIT 10
 ");
 
-// Handle status update
+$recentRes = $stmt->fetchAll();
+
+
 if (isset($_GET['confirm'])) {
+
     $rid = (int)$_GET['confirm'];
-    $conn->query("UPDATE reservations SET status='confirmed' WHERE id=$rid");
+
+    $stmt = $conn->prepare("
+        UPDATE reservations
+        SET status = 'confirmed'
+        WHERE id = ?
+    ");
+
+    $stmt->execute([$rid]);
+
     flash('success', "Reservation #$rid confirmed.");
-    header('Location: dashboard.php'); exit;
+
+    header('Location: dashboard.php');
+    exit;
 }
+
+
 if (isset($_GET['complete'])) {
+
     $rid = (int)$_GET['complete'];
-    $conn->query("UPDATE reservations SET status='completed' WHERE id=$rid");
-    // Free up the car
-    header('Location: dashboard.php'); exit;
+
+    $stmt = $conn->prepare("
+        UPDATE reservations
+        SET status = 'completed'
+        WHERE id = ?
+    ");
+
+    $stmt->execute([$rid]);
+
+    header('Location: dashboard.php');
+    exit;
 }
+
+
 if (isset($_GET['cancel_res'])) {
+
     $rid = (int)$_GET['cancel_res'];
-    $conn->query("UPDATE reservations SET status='cancelled' WHERE id=$rid");
-    header('Location: dashboard.php'); exit;
+
+    $stmt = $conn->prepare("
+        UPDATE reservations
+        SET status = 'cancelled'
+        WHERE id = ?
+    ");
+
+    $stmt->execute([$rid]);
+
+    header('Location: dashboard.php');
+    exit;
 }
 ?>
 <?php include '../includes/header.php'; ?>
@@ -111,7 +167,7 @@ if (isset($_GET['cancel_res'])) {
                     </tr>
                 </thead>
                 <tbody>
-                    <?php while ($r = $recentRes->fetch_assoc()): ?>
+                    <?php foreach ($recentRes as $r): ?>
                     <tr>
                         <td style="color:var(--text-muted)">#<?= $r['id'] ?></td>
                         <td><?= htmlspecialchars($r['user_name']) ?></td>
@@ -134,7 +190,7 @@ if (isset($_GET['cancel_res'])) {
                             </div>
                         </td>
                     </tr>
-                    <?php endwhile; ?>
+                    <?php endforeach; ?>
                 </tbody>
             </table>
         </div>

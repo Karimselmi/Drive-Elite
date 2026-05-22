@@ -1,32 +1,65 @@
 <?php
 require_once '../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+
 requireAdmin();
+
 $pageTitle = 'Reservations — Admin';
 
-// Handle actions
-if (isset($_GET['action']) && isset($_GET['id'])) {
+
+if (isset($_GET['action'], $_GET['id'])) {
+
     $rid = (int)$_GET['id'];
     $action = $_GET['action'];
-    $allowed = ['confirmed','cancelled','completed','pending'];
+
+    $allowed = ['confirmed', 'cancelled', 'completed', 'pending'];
+
     if (in_array($action, $allowed)) {
-        $conn->query("UPDATE reservations SET status='$action' WHERE id=$rid");
+
+        $stmt = $conn->prepare("
+            UPDATE reservations
+            SET status = ?
+            WHERE id = ?
+        ");
+
+        $stmt->execute([$action, $rid]);
     }
-    header('Location: reservations.php'); exit;
+
+    header('Location: reservations.php');
+    exit;
 }
 
-// Filters
-$status = sanitize($conn, $_GET['status'] ?? '');
-$where  = $status ? "WHERE r.status='$status'" : '';
 
-$reservations = $conn->query("
-    SELECT r.*, u.name as user_name, u.email as user_email, c.name as car_name, c.brand
+$status = $_GET['status'] ?? '';
+$allowedStatuses = ['pending', 'confirmed', 'completed', 'cancelled'];
+
+$where = '';
+$params = [];
+
+if ($status && in_array($status, $allowedStatuses)) {
+    $where = "WHERE r.status = ?";
+    $params[] = $status;
+}
+
+
+$sql = "
+    SELECT
+        r.*,
+        u.name AS user_name,
+        u.email AS user_email,
+        c.name AS car_name,
+        c.brand
     FROM reservations r
     JOIN users u ON u.id = r.user_id
-    JOIN cars c  ON c.id = r.car_id
+    JOIN cars c ON c.id = r.car_id
     $where
     ORDER BY r.created_at DESC
-");
+";
+
+$stmt = $conn->prepare($sql);
+$stmt->execute($params);
+
+$rows = $stmt->fetchAll();
 ?>
 <?php include '../includes/header.php'; ?>
 <link rel="stylesheet" href="/car-rental/assets/css/style.css">
@@ -72,7 +105,6 @@ $reservations = $conn->query("
                     </tr>
                 </thead>
                 <tbody>
-                    <?php $rows = $reservations->fetch_all(MYSQLI_ASSOC); ?>
                     <?php if (empty($rows)): ?>
                     <tr><td colspan="9" style="text-align:center;padding:40px;color:var(--text-secondary)">No reservations found.</td></tr>
                     <?php endif; ?>

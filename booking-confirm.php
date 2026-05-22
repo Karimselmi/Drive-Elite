@@ -3,7 +3,7 @@
 require_once 'config/db.php';
 requireLogin();
 
-/* ── If the user hit Back or landed here directly via GET, send them home ── */
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !isset($_SESSION['booking_draft'])) {
     header('Location: cars.php');
     exit;
@@ -14,10 +14,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['car_id'])) {
 
     $carId = (int)$_POST['car_id'];
     $start = trim($_POST['start_date'] ?? '');
-    $end   = trim($_POST['end_date']   ?? '');
-    $notes = trim($_POST['notes']      ?? '');
+    $end   = trim($_POST['end_date'] ?? '');
+    $notes = trim($_POST['notes'] ?? '');
 
-    // ── Basic validation ──────────────────────────────────────────────────
     $errors = [];
 
     if (!$start || !$end) {
@@ -28,38 +27,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['car_id'])) {
         $errors[] = 'Return date must be after pick-up date.';
     }
 
-    // ── Fetch car ─────────────────────────────────────────────────────────
-    $carRes = $conn->query("SELECT * FROM cars WHERE id=$carId AND status='available'");
-    if (!$carRes || $carRes->num_rows === 0) {
+   
+    $stmt = $conn->prepare("
+        SELECT * FROM cars
+        WHERE id = ? AND status = 'available'
+    ");
+    $stmt->execute([$carId]);
+    $car = $stmt->fetch();
+
+    if (!$car) {
         flash('error', 'That car is no longer available.');
         header('Location: cars.php');
         exit;
     }
-    $car = $carRes->fetch_assoc();
 
-    // ── Overlap check ─────────────────────────────────────────────────────
+   
     if (empty($errors)) {
-        $safeStart = $conn->real_escape_string($start);
-        $safeEnd   = $conn->real_escape_string($end);
-        $overlap   = $conn->query("
+
+        $stmt = $conn->prepare("
             SELECT id FROM reservations
-            WHERE car_id = $carId
+            WHERE car_id = ?
               AND status IN ('pending','confirmed')
-              AND NOT (end_date < '$safeStart' OR start_date > '$safeEnd')
+              AND NOT (end_date < ? OR start_date > ?)
         ");
-        if ($overlap->num_rows > 0) {
+
+        $stmt->execute([$carId, $start, $end]);
+
+        $overlap = $stmt->fetchAll();
+
+        if (count($overlap) > 0) {
             $errors[] = 'This car is already booked for those dates. Please choose different dates.';
         }
     }
 
-    // ── If errors, bounce back to car page with flash ─────────────────────
+   
     if (!empty($errors)) {
         flash('error', implode(' ', $errors));
         header("Location: car.php?id=$carId");
         exit;
     }
 
-    // ── All good — stash in session and show confirmation page ────────────
+   
     $days  = calcDays($start, $end);
     $total = $days * $car['price_per_day'];
 
@@ -70,10 +78,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['car_id'])) {
         'notes'      => $notes,
         'days'       => $days,
         'total'      => $total,
-        'car'        => $car,          // snapshot so car data can't change between steps
+        'car'        => $car
     ];
 }
-
 
 $draft = $_SESSION['booking_draft'];
 $car   = $draft['car'];
@@ -82,7 +89,7 @@ $pageTitle = 'Confirm Booking — DriveElite';
 include 'includes/header.php';
 ?>
 
-<!-- ── PAGE HERO ──────────────────────────────────────────────── -->
+
 <div class="page-hero" style="padding:120px 40px 60px">
     <div class="page-hero-content">
         <div class="page-hero-tag">◈ Step 2 of 2</div>
@@ -91,7 +98,7 @@ include 'includes/header.php';
     </div>
 </div>
 
-<!-- ── CONFIRMATION CARD ──────────────────────────────────────── -->
+
 <div style="max-width:860px;margin:0 auto;padding:48px 24px 80px;display:grid;grid-template-columns:1fr 340px;gap:32px;align-items:start">
 
     <!-- Left: details -->
@@ -169,7 +176,7 @@ include 'includes/header.php';
         </div>
     </div>
 
-    <!-- Right: price summary + confirm button -->
+    
     <div>
         <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:28px;position:sticky;top:90px">
             <h3 style="font-family:var(--font-display);font-size:1.3rem;letter-spacing:1px;margin-bottom:24px">
@@ -234,7 +241,7 @@ include 'includes/header.php';
 </div>
 
 <script>
-// Prevent double-submit
+
 document.getElementById('confirmForm').addEventListener('submit', function() {
     const btn = document.getElementById('confirmBtn');
     btn.disabled = true;
